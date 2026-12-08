@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d0e">
+  <title>缪斯计划 · 时间轴原型</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">M</span>
+        <div><strong>缪斯计划</strong><span>时间轴交互原型 v0.1</span></div>
+      </div>
+      <div class="date-controls" aria-label="日期切换">
+        <button class="icon-button" id="prevDay" type="button" aria-label="前一天">‹</button>
+        <button class="soft-button" id="todayButton" type="button">今天</button>
+        <input class="date-input" id="datePicker" type="date" aria-label="选择日期">
+        <button class="icon-button" id="nextDay" type="button" aria-label="后一天">›</button>
+      </div>
+      <button class="primary-button" id="addEntryButton" type="button"><span>＋</span> 新增记录</button>
+    </header>
+    <main class="workspace">
+      <section class="timeline-card panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">DAILY TIMELINE</p><h1 id="dateTitle">今天</h1></div>
+          <p class="timeline-hint">单击记录时刻 · 拖动记录时间段 · 拖动已有记录可改时间</p>
+        </div>
+        <div class="timeline-scroll" id="timelineScroll">
+          <div class="timeline" id="timeline">
+            <div class="time-axis" id="timeAxis" aria-hidden="true"></div>
+            <div class="track" id="track">
+              <div class="grid" aria-hidden="true"></div>
+              <div class="selection" id="selection" hidden></div>
+              <div class="now-line" id="nowLine" hidden><span id="nowLabel"></span></div>
+              <div class="events" id="events"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <aside class="summary-card panel">
+        <div class="panel-heading compact">
+          <div><p class="eyebrow">DAILY SUMMARY</p><h2>当天汇总</h2></div>
+          <span class="live-dot">实时</span>
+        </div>
+        <div class="metric-grid">
+          <article class="metric-card metric-food"><span>饮食摄入</span><strong id="caloriesValue">0</strong><small>kcal</small></article>
+          <article class="metric-card metric-exercise"><span>运动时长</span><strong id="exerciseValue">0</strong><small>分钟</small></article>
+          <article class="metric-card metric-weight"><span>最近体重</span><strong id="weightValue">--</strong><small>kg</small></article>
+          <article class="metric-card metric-diary"><span>日记</span><strong id="diaryValue">0</strong><small>篇</small></article>
+        </div>
+        <section class="nutrition-block">
+          <div class="section-title"><h3>营养进度</h3><span id="caloriesTargetText">0 / 2000 kcal</span></div>
+          <div class="nutrient-row"><div><span>蛋白质</span><strong id="proteinText">0 / 120 g</strong></div><div class="progress"><span id="proteinBar"></span></div></div>
+          <div class="nutrient-row"><div><span>碳水</span><strong id="carbsText">0 / 250 g</strong></div><div class="progress"><span id="carbsBar"></span></div></div>
+          <div class="nutrient-row"><div><span>脂肪</span><strong id="fatText">0 / 65 g</strong></div><div class="progress"><span id="fatBar"></span></div></div>
+        </section>
+        <section class="entry-section">
+          <div class="section-title"><h3>今日记录</h3><span id="entryCount">0 条</span></div>
+          <div class="entry-list" id="entryList"></div>
+        </section>
+        <footer class="summary-footer"><span>数据仅保存在当前浏览器</span><button class="text-button" id="resetDemoButton" type="button">重置演示</button></footer>
+      </aside>
+    </main>
+  </div>
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <form class="entry-modal" id="entryForm">
+      <header class="modal-header">
+        <div><p class="eyebrow">TIME ENTRY</p><h2 id="modalTitle">新增记录</h2></div>
+        <button class="icon-button" id="closeModalButton" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="form-grid">
+        <label class="field"><span>记录类型</span><select id="entryType"><option value="food">饮食</option><option value="exercise">运动</option><option value="weight">体重</option><option value="diary">日记</option></select></label>
+        <label class="field"><span>开始时间</span><input id="startTime" type="time" step="900" required></label>
+        <label class="field" id="endTimeField"><span>结束时间</span><input id="endTime" type="time" step="900"></label>
+      </div>
+      <label class="field"><span>标题</span><input id="entryTitle" type="text" maxlength="60" placeholder="例如：早餐、晨间体重、慢跑"></label>
+      <div class="type-fields" id="foodFields">
+        <div class="form-grid four">
+          <label class="field"><span>热量 kcal</span><input id="foodCalories" type="number" min="0" step="1" inputmode="decimal"></label>
+          <label class="field"><span>蛋白质 g</span><input id="foodProtein" type="number" min="0" step="0.1" inputmode="decimal"></label>
+          <label class="field"><span>碳水 g</span><input id="foodCarbs" type="number" min="0" step="0.1" inputmode="decimal"></label>
+          <label class="field"><span>脂肪 g</span><input id="foodFat" type="number" min="0" step="0.1" inputmode="decimal"></label>
+        </div>
+        <label class="field"><span>吃了什么</span><textarea id="foodDetail" rows="3" placeholder="例如：燕麦、鸡蛋、牛奶"></textarea></label>
+      </div>
+      <div class="type-fields" id="weightFields" hidden>
+        <div class="form-grid">
+          <label class="field"><span>体重 kg</span><input id="weightInput" type="number" min="0" step="0.1" inputmode="decimal"></label>
+          <label class="field"><span>体脂率 %（可选）</span><input id="bodyFatInput" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        </div>
+      </div>
+      <div class="type-fields" id="exerciseFields" hidden>
+        <div class="form-grid">
+          <label class="field"><span>运动内容</span><input id="exerciseDetail" type="text" placeholder="例如：慢跑 5km、HIIT"></label>
+          <label class="field"><span>消耗热量 kcal（可选）</span><input id="exerciseCalories" type="number" min="0" step="1" inputmode="decimal"></label>
+        </div>
+      </div>
+      <div class="type-fields" id="diaryFields" hidden>
+        <label class="field"><span>日记内容</span><textarea id="diaryContent" rows="5" placeholder="记录此刻的想法……"></textarea></label>
+      </div>
+      <label class="field"><span>备注（可选）</span><textarea id="entryNote" rows="2" placeholder="补充说明"></textarea></label>
+      <footer class="modal-actions">
+        <button class="danger-button" id="deleteEntryButton" type="button" hidden>删除</button>
+        <div class="action-spacer"></div>
+        <button class="soft-button" id="cancelModalButton" type="button">取消</button>
+        <button class="primary-button" type="submit">保存记录</button>
+      </footer>
+    </form>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
