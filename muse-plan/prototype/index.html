@@ -14,7 +14,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark">M</span>
-        <div><strong>缪斯计划</strong><span>时间轴交互原型 v0.1</span></div>
+        <div><strong>缪斯计划</strong><span>时间轴交互原型 v0.2</span></div>
       </div>
       <div class="date-controls" aria-label="日期切换">
         <button class="icon-button" id="prevDay" type="button" aria-label="前一天">‹</button>
@@ -28,14 +28,14 @@
       <section class="timeline-card panel">
         <div class="panel-heading">
           <div><p class="eyebrow">DAILY TIMELINE</p><h1 id="dateTitle">今天</h1></div>
-          <p class="timeline-hint">单击记录时刻 · 拖动记录时间段 · 拖动已有记录可改时间</p>
+          <p class="timeline-hint">单击记录时刻 · 拖动记录时间段（可跨天） · 拖动已有记录可改时间</p>
         </div>
         <div class="timeline-scroll" id="timelineScroll">
           <div class="timeline" id="timeline">
             <div class="time-axis" id="timeAxis" aria-hidden="true"></div>
             <div class="track" id="track">
               <div class="grid" aria-hidden="true"></div>
-              <div class="selection" id="selection" hidden></div>
+              <div class="selection" id="selection" hidden><span class="selection-label" id="selectionLabel"></span></div>
               <div class="now-line" id="nowLine" hidden><span id="nowLabel"></span></div>
               <div class="events" id="events"></div>
             </div>
@@ -74,11 +74,14 @@
         <button class="icon-button" id="closeModalButton" type="button" aria-label="关闭">×</button>
       </header>
       <div class="form-grid">
-        <label class="field"><span>记录类型</span><select id="entryType"><option value="food">饮食</option><option value="exercise">运动</option><option value="weight">体重</option><option value="diary">日记</option></select></label>
-        <label class="field"><span>开始时间</span><input id="startTime" type="time" step="900" required></label>
+        <label class="field"><span>记录类型</span><select id="entryType"><option value="food">饮食</option><option value="exercise">运动</option><option value="weight">体重</option><option value="sleep">睡眠</option><option value="flight">飞机</option><option value="diary">日记</option></select></label>
+        <label class="field" id="startTimeField"><span id="startTimeLabel">开始时间</span><input id="startTime" type="time" step="900" required></label>
         <label class="field" id="endTimeField"><span>结束时间</span><input id="endTime" type="time" step="900"></label>
       </div>
-      <label class="field"><span>标题</span><input id="entryTitle" type="text" maxlength="60" placeholder="例如：早餐、晨间体重、慢跑"></label>
+      <input id="startDate" type="hidden">
+      <input id="endDate" type="hidden">
+      <div class="range-date-note" id="rangeDateNote" hidden></div>
+      <label class="field" id="titleField"><span>标题</span><input id="entryTitle" type="text" maxlength="60" placeholder="例如：航班号、日记标题"></label>
       <div class="type-fields" id="foodFields">
         <div class="form-grid four">
           <label class="field"><span>热量 kcal</span><input id="foodCalories" type="number" min="0" step="1" inputmode="decimal"></label>
@@ -95,9 +98,31 @@
         </div>
       </div>
       <div class="type-fields" id="exerciseFields" hidden>
-        <div class="form-grid">
-          <label class="field"><span>运动内容</span><input id="exerciseDetail" type="text" placeholder="例如：慢跑 5km、HIIT"></label>
+        <div class="form-grid exercise-form-grid">
+          <div class="field">
+            <span>运动内容</span>
+            <div class="exercise-combobox" id="exerciseCombobox">
+              <input id="exerciseDetail" type="text" autocomplete="off" placeholder="选择或输入运动内容">
+              <span class="exercise-combobox-chevron" aria-hidden="true">⌄</span>
+              <div class="exercise-options-menu" id="exerciseOptions" hidden>
+                <button class="exercise-option" type="button" data-value="爬楼">爬楼</button>
+                <button class="exercise-option" type="button" data-value="骑车">骑车</button>
+                <button class="exercise-option" type="button" data-value="跑步">跑步</button>
+                <button class="exercise-option" type="button" data-value="户外">户外</button>
+                <button class="exercise-option" type="button" data-value="打球">打球</button>
+                <button class="exercise-option" type="button" data-value="HITI">HITI</button>
+                <button class="exercise-option" type="button" data-value="力量训练">力量训练</button>
+                <p class="exercise-options-empty" id="exerciseOptionsEmpty" hidden>没有匹配选项，可直接使用输入内容</p>
+              </div>
+            </div>
+          </div>
           <label class="field"><span>消耗热量 kcal（可选）</span><input id="exerciseCalories" type="number" min="0" step="1" inputmode="decimal"></label>
+        </div>
+      </div>
+      <div class="type-fields" id="flightFields" hidden>
+        <div class="form-grid">
+          <label class="field"><span>航班号（可选）</span><input id="flightNumber" type="text" placeholder="例如：MU5101"></label>
+          <label class="field"><span>航线或目的地（可选）</span><input id="flightRoute" type="text" placeholder="例如：上海 → 北京"></label>
         </div>
       </div>
       <div class="type-fields" id="diaryFields" hidden>

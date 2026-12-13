@@ -8,6 +8,8 @@ const TYPE_META = {
   food: { label: '饮食', icon: '🍜', color: '#ffb65c' },
   exercise: { label: '运动', icon: '🏃', color: '#9cff57' },
   weight: { label: '体重', icon: '⚖️', color: '#64c7ff' },
+  sleep: { label: '睡眠', icon: '😴', color: '#8ab4ff' },
+  flight: { label: '飞机', icon: '✈️', color: '#ff8fa3' },
   diary: { label: '日记', icon: '📝', color: '#d7a6ff' }
 };
 
@@ -25,6 +27,7 @@ const elements = {
   timeAxis: document.getElementById('timeAxis'),
   track: document.getElementById('track'),
   selection: document.getElementById('selection'),
+  selectionLabel: document.getElementById('selectionLabel'),
   nowLine: document.getElementById('nowLine'),
   nowLabel: document.getElementById('nowLabel'),
   events: document.getElementById('events'),
@@ -50,12 +53,21 @@ const elements = {
   deleteEntryButton: document.getElementById('deleteEntryButton'),
   entryType: document.getElementById('entryType'),
   startTime: document.getElementById('startTime'),
+  startTimeLabel: document.getElementById('startTimeLabel'),
+  startDate: document.getElementById('startDate'),
   endTime: document.getElementById('endTime'),
   endTimeField: document.getElementById('endTimeField'),
+  endDate: document.getElementById('endDate'),
+  rangeDateNote: document.getElementById('rangeDateNote'),
+  titleField: document.getElementById('titleField'),
   entryTitle: document.getElementById('entryTitle'),
   foodFields: document.getElementById('foodFields'),
   weightFields: document.getElementById('weightFields'),
   exerciseFields: document.getElementById('exerciseFields'),
+  exerciseCombobox: document.getElementById('exerciseCombobox'),
+  exerciseOptions: document.getElementById('exerciseOptions'),
+  exerciseOptionsEmpty: document.getElementById('exerciseOptionsEmpty'),
+  flightFields: document.getElementById('flightFields'),
   diaryFields: document.getElementById('diaryFields'),
   foodCalories: document.getElementById('foodCalories'),
   foodProtein: document.getElementById('foodProtein'),
@@ -66,6 +78,8 @@ const elements = {
   bodyFatInput: document.getElementById('bodyFatInput'),
   exerciseDetail: document.getElementById('exerciseDetail'),
   exerciseCalories: document.getElementById('exerciseCalories'),
+  flightNumber: document.getElementById('flightNumber'),
+  flightRoute: document.getElementById('flightRoute'),
   diaryContent: document.getElementById('diaryContent'),
   entryNote: document.getElementById('entryNote'),
   toast: document.getElementById('toast')
@@ -74,7 +88,9 @@ const elements = {
 let state = loadState();
 let activeDate = todayKey();
 let editingId = null;
+let timeMode = 'range';
 let selectionState = null;
+let selectionAutoScrollFrame = null;
 let entryDragState = null;
 let initialScrollDone = false;
 let toastTimer = null;
@@ -122,6 +138,37 @@ function roundToSlot(totalMinutes) {
 
 function clamp(value, minimum, maximum) { return Math.max(minimum, Math.min(maximum, value)); }
 
+function dateKeyToIndex(key) {
+  const [year, month, day] = key.split('-').map(Number);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+}
+
+function dateIndexToKey(index) {
+  const date = new Date(index * 86400000);
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+function formatShortDate(key) {
+  const date = parseDateKey(key);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function dateTimeToGlobalMinute(dateKey, time) {
+  const minute = typeof time === 'number' ? time : timeToMinutes(time);
+  return dateKeyToIndex(dateKey) * DAY_MINUTES + minute;
+}
+
+function globalMinuteToDateTime(globalMinute) {
+  const rounded = Math.round(globalMinute / SLOT_MINUTES) * SLOT_MINUTES;
+  const dayIndex = Math.floor(rounded / DAY_MINUTES);
+  const minute = ((rounded % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+  return { date: dateIndexToKey(dayIndex), minute };
+}
+
+function resolveDateTimeFromRawMinute(referenceDate, rawMinute) {
+  return globalMinuteToDateTime(dateKeyToIndex(referenceDate) * DAY_MINUTES + rawMinute);
+}
+
 function numberValue(id) {
   const value = Number(document.getElementById(id).value);
   return Number.isFinite(value) ? value : 0;
@@ -166,9 +213,57 @@ function saveState() {
   }
 }
 
-function entriesForActiveDate() {
-  if (!state.entriesByDate[activeDate]) state.entriesByDate[activeDate] = [];
-  return state.entriesByDate[activeDate];
+function ensureEntriesForDate(dateKey) {
+  if (!Array.isArray(state.entriesByDate[dateKey])) state.entriesByDate[dateKey] = [];
+  return state.entriesByDate[dateKey];
+}
+
+function normalizeStoredEntry(entry, storageDate) {
+  const startDate = entry.startDate || storageDate;
+  return {
+    ...entry,
+    storageDate,
+    startDate,
+    endDate: entry.endDate || startDate
+  };
+}
+
+function findEntryRecordById(id) {
+  for (const [storageDate, entries] of Object.entries(state.entriesByDate || {})) {
+    if (!Array.isArray(entries)) continue;
+    const entry = entries.find((item) => item.id === id);
+    if (entry) return { entry, storageDate, normalized: normalizeStoredEntry(entry, storageDate) };
+  }
+  return null;
+}
+
+function getEntriesForDate(dateKey) {
+  const visible = [];
+  for (const [storageDate, entries] of Object.entries(state.entriesByDate || {})) {
+    if (!Array.isArray(entries)) continue;
+    for (const rawEntry of entries) {
+      const entry = normalizeStoredEntry(rawEntry, storageDate);
+      if (!entry.end) {
+        if (entry.startDate === dateKey) {
+          const start = timeToMinutes(entry.start);
+          visible.push({ ...entry, displayStartMinutes: start, displayEndMinutes: start + SLOT_MINUTES });
+        }
+        continue;
+      }
+      if (dateKey < entry.startDate || dateKey > entry.endDate) continue;
+      const displayStart = entry.startDate === dateKey ? timeToMinutes(entry.start) : 0;
+      const displayEnd = entry.endDate === dateKey ? timeToMinutes(entry.end) : DAY_MINUTES;
+      if (displayEnd <= displayStart) continue;
+      visible.push({
+        ...entry,
+        displayStartMinutes: displayStart,
+        displayEndMinutes: displayEnd,
+        isContinuationStart: entry.startDate < dateKey,
+        isContinuationEnd: entry.endDate > dateKey
+      });
+    }
+  }
+  return visible;
 }
 
 function renderTimeAxis() {
@@ -184,13 +279,13 @@ function renderTimeAxis() {
 
 function calculateLaneLayout(entries) {
   const sorted = [...entries].sort((a, b) => {
-    return timeToMinutes(a.start) - timeToMinutes(b.start) || timeToMinutes(a.end || a.start) - timeToMinutes(b.end || b.start);
+    return a.displayStartMinutes - b.displayStartMinutes || a.displayEndMinutes - b.displayEndMinutes;
   });
   const laneEnds = [];
   const layouts = [];
   sorted.forEach((entry) => {
-    const start = timeToMinutes(entry.start);
-    const end = entry.type === 'weight' || !entry.end ? start + SLOT_MINUTES : Math.max(start + SLOT_MINUTES, timeToMinutes(entry.end));
+    const start = entry.displayStartMinutes;
+    const end = Math.max(start + SLOT_MINUTES, entry.displayEndMinutes);
     let lane = laneEnds.findIndex((laneEnd) => laneEnd <= start);
     if (lane === -1) {
       lane = laneEnds.length;
@@ -204,7 +299,7 @@ function calculateLaneLayout(entries) {
 }
 
 function renderEntries() {
-  const entries = entriesForActiveDate();
+  const entries = getEntriesForDate(activeDate);
   elements.events.innerHTML = '';
   elements.entryList.innerHTML = '';
   if (entries.length === 0) {
@@ -220,13 +315,13 @@ function renderEntries() {
   const laneWidth = 100 / laneCount;
   layouts.forEach(({ entry, lane, start, end }) => {
     const meta = TYPE_META[entry.type] || TYPE_META.diary;
-    const isPoint = entry.type === 'weight' || !entry.end;
+    const isPoint = !entry.end;
     const duration = Math.max(15, end - start);
     const rawHeight = isPoint ? 34 : Math.max(30, duration * MINUTE_HEIGHT);
     const top = isPoint ? Math.max(0, start * MINUTE_HEIGHT - 15) : start * MINUTE_HEIGHT;
     const isMini = rawHeight < 42;
     const block = document.createElement('div');
-    block.className = `entry-block${isPoint ? ' point' : ''}${isMini ? ' mini' : ''}`;
+    block.className = `entry-block${isPoint ? ' point' : ''}${isMini ? ' mini' : ''}${entry.startDate !== entry.endDate ? ' cross-day' : ''}`;
     block.setAttribute('role', 'button');
     block.setAttribute('tabindex', '0');
     block.setAttribute('aria-label', `${meta.label}：${entry.title || '未命名记录'}`);
@@ -270,7 +365,13 @@ function renderEntries() {
 }
 
 function formatEntryTimeRange(entry) {
-  if (entry.type === 'weight' || !entry.end) return entry.start;
+  if (!entry.end) return entry.start;
+  if (entry.startDate && entry.endDate && entry.startDate !== entry.endDate) {
+    if (entry.isContinuationStart && entry.isContinuationEnd) return '全天 · 跨天';
+    if (entry.isContinuationStart) return `00:00-${entry.end} · 跨天`;
+    if (entry.isContinuationEnd) return `${entry.start}-24:00 · 跨天`;
+    return `${entry.start}-${entry.end} · 跨天`;
+  }
   return `${entry.start}-${entry.end}`;
 }
 
@@ -288,11 +389,11 @@ function escapeHtml(value) {
 }
 
 function renderSummary() {
-  const entries = entriesForActiveDate();
+  const entries = getEntriesForDate(activeDate);
   const foodEntries = entries.filter((entry) => entry.type === 'food');
   const exerciseEntries = entries.filter((entry) => entry.type === 'exercise');
-  const weightEntries = entries.filter((entry) => entry.type === 'weight').sort((a, b) => timeToMinutes(b.start) - timeToMinutes(a.start));
-  const diaryEntries = entries.filter((entry) => entry.type === 'diary');
+  const weightEntries = entries.filter((entry) => entry.type === 'weight' && entry.startDate === activeDate).sort((a, b) => timeToMinutes(b.start) - timeToMinutes(a.start));
+  const diaryEntries = entries.filter((entry) => entry.type === 'diary' && entry.startDate === activeDate);
   const totals = foodEntries.reduce((accumulator, entry) => {
     accumulator.calories += Number(entry.calories) || 0;
     accumulator.protein += Number(entry.protein) || 0;
@@ -301,10 +402,8 @@ function renderSummary() {
     return accumulator;
   }, { calories: 0, protein: 0, carbs: 0, fat: 0 });
   const exerciseMinutes = exerciseEntries.reduce((total, entry) => {
-    if (!entry.end) return total;
-    const start = timeToMinutes(entry.start);
-    const end = timeToMinutes(entry.end);
-    return total + (end >= start ? end - start : end + DAY_MINUTES - start);
+    if (entry.displayEndMinutes <= entry.displayStartMinutes) return total;
+    return total + (entry.displayEndMinutes - entry.displayStartMinutes);
   }, 0);
   const latestWeight = weightEntries[0];
 
@@ -365,13 +464,71 @@ function changeDate(nextDate) {
   render();
 }
 
+
+function isTitleVisible(type) {
+  return type === 'diary' || type === 'flight';
+}
+
+function mealLabelForTime(time) {
+  const minutes = timeToMinutes(time);
+  if (minutes >= 5 * 60 && minutes < 10 * 60) return '早餐';
+  if (minutes >= 10 * 60 && minutes < 14 * 60) return '午餐';
+  if (minutes >= 16 * 60 && minutes < 21 * 60) return '晚餐';
+  return '饮食';
+}
+
+function setExerciseMenuOpen(open) {
+  if (!elements.exerciseOptions || !elements.exerciseCombobox) return;
+  elements.exerciseOptions.hidden = !open;
+  elements.exerciseCombobox.classList.toggle('is-open', open);
+}
+
+function showAllExerciseOptions() {
+  elements.exerciseOptions.querySelectorAll('.exercise-option').forEach((option) => {
+    option.hidden = false;
+  });
+  elements.exerciseOptionsEmpty.hidden = true;
+}
+
+function filterExerciseOptions() {
+  const query = elements.exerciseDetail.value.trim().toLowerCase();
+  let visibleCount = 0;
+  elements.exerciseOptions.querySelectorAll('.exercise-option').forEach((option) => {
+    const matches = !query || option.dataset.value.toLowerCase().includes(query);
+    option.hidden = !matches;
+    if (matches) visibleCount += 1;
+  });
+  elements.exerciseOptionsEmpty.hidden = visibleCount > 0;
+}
+
+function chooseExerciseOption(value) {
+  elements.exerciseDetail.value = value;
+  setExerciseMenuOpen(false);
+  elements.exerciseDetail.focus();
+}
+
+function getAutomaticTitle(type) {
+  if (type === 'food') return mealLabelForTime(elements.startTime.value);
+  if (type === 'exercise') return elements.exerciseDetail.value.trim() || '运动';
+  if (type === 'weight') return '体重';
+  if (type === 'sleep') return '睡眠';
+  if (type === 'flight') return elements.entryTitle.value.trim() || '飞机';
+  if (type === 'diary') return elements.entryTitle.value.trim() || '日记';
+  return TYPE_META[type]?.label || '记录';
+}
+
 function openEntryModal(entry = null, defaults = {}) {
   editingId = entry ? entry.id : null;
+  timeMode = entry ? (entry.end ? 'range' : 'point') : (defaults.mode || (defaults.end ? 'range' : 'point'));
   elements.modalTitle.textContent = entry ? '编辑记录' : '新增记录';
   elements.deleteEntryButton.hidden = !entry;
   elements.entryForm.reset();
   const type = entry ? entry.type : (defaults.type || 'food');
+  const baseStartDate = entry ? (entry.startDate || activeDate) : (defaults.startDate || activeDate);
+  const baseEndDate = entry ? (entry.endDate || baseStartDate) : (defaults.endDate || baseStartDate);
   elements.entryType.value = type;
+  elements.startDate.value = baseStartDate;
+  elements.endDate.value = timeMode === 'point' ? baseStartDate : baseEndDate;
   elements.startTime.value = entry ? entry.start : (defaults.start || '09:00');
   elements.endTime.value = entry ? (entry.end || '') : (defaults.end || '');
   elements.entryTitle.value = entry ? (entry.title || '') : '';
@@ -383,13 +540,20 @@ function openEntryModal(entry = null, defaults = {}) {
   elements.foodDetail.value = entry && entry.detail ? entry.detail : '';
   elements.weightInput.value = entry && entry.weight ? entry.weight : '';
   elements.bodyFatInput.value = entry && entry.bodyFat ? entry.bodyFat : '';
-  elements.exerciseDetail.value = entry && entry.detail ? entry.detail : '';
+  const legacyExerciseOptions = entry && Array.isArray(entry.exerciseOptions) ? entry.exerciseOptions : [];
+  elements.exerciseDetail.value = entry && entry.detail ? entry.detail : (legacyExerciseOptions[0] || '');
   elements.exerciseCalories.value = entry && entry.burnedCalories ? entry.burnedCalories : '';
+  elements.flightNumber.value = entry && entry.flightNumber ? entry.flightNumber : '';
+  elements.flightRoute.value = entry && entry.flightRoute ? entry.flightRoute : '';
   elements.diaryContent.value = entry && entry.content ? entry.content : '';
+  setExerciseMenuOpen(false);
   syncTypeFields();
   elements.modalBackdrop.hidden = false;
   document.body.classList.add('modal-open');
-  requestAnimationFrame(() => elements.entryTitle.focus());
+  const firstFocus = !elements.titleField.hidden
+    ? elements.entryTitle
+    : ({ food: elements.foodDetail, exercise: elements.exerciseDetail, weight: elements.weightInput, sleep: elements.entryNote, flight: elements.flightNumber, diary: elements.diaryContent }[type] || elements.entryNote);
+  requestAnimationFrame(() => firstFocus.focus());
 }
 
 function closeEntryModal() {
@@ -398,40 +562,64 @@ function closeEntryModal() {
   editingId = null;
 }
 
+function updateRangeDateNote() {
+  const isPointMode = timeMode === 'point';
+  const startDate = elements.startDate.value;
+  const endDate = elements.endDate.value;
+  const isCrossDay = !isPointMode && startDate && endDate && startDate !== endDate;
+  elements.rangeDateNote.hidden = !isCrossDay;
+  if (isCrossDay) {
+    elements.rangeDateNote.textContent = `跨天记录：${formatShortDate(startDate)} ${elements.startTime.value || '--:--'} → ${formatShortDate(endDate)} ${elements.endTime.value || '--:--'}`;
+  }
+}
+
 function syncTypeFields() {
   const type = elements.entryType.value;
+  const isPointMode = timeMode === 'point';
   elements.foodFields.hidden = type !== 'food';
   elements.weightFields.hidden = type !== 'weight';
   elements.exerciseFields.hidden = type !== 'exercise';
+  elements.flightFields.hidden = type !== 'flight';
   elements.diaryFields.hidden = type !== 'diary';
-  elements.endTimeField.hidden = type === 'weight';
-  elements.endTime.disabled = type === 'weight';
-  if (type === 'weight') {
+  elements.titleField.hidden = !isTitleVisible(type);
+  if (type !== 'exercise') setExerciseMenuOpen(false);
+  elements.startTimeLabel.textContent = isPointMode ? '记录时间' : '开始时间';
+  elements.endTimeField.hidden = isPointMode;
+  elements.endTime.disabled = isPointMode;
+  if (isPointMode) {
     elements.endTime.value = '';
+    elements.endDate.value = elements.startDate.value || activeDate;
   } else if (!elements.endTime.value) {
     const start = timeToMinutes(elements.startTime.value);
     elements.endTime.value = minutesToTime(Math.min(DAY_MINUTES - 1, start + 30));
   }
+  if (!isPointMode && !elements.endDate.value) elements.endDate.value = elements.startDate.value || activeDate;
+  updateRangeDateNote();
 }
 
 function saveEntry(event) {
   event.preventDefault();
   const type = elements.entryType.value;
+  const startDate = elements.startDate.value || activeDate;
   const start = elements.startTime.value;
-  const end = type === 'weight' ? '' : elements.endTime.value;
-  if (!start) { showToast('请选择开始时间'); return; }
-  if (type !== 'weight' && !end) { showToast('请选择结束时间'); return; }
-  if (type !== 'weight' && end <= start) { showToast('结束时间需要晚于开始时间'); return; }
+  const isPointMode = timeMode === 'point';
+  const endDate = isPointMode ? startDate : (elements.endDate.value || startDate);
+  const end = isPointMode ? '' : elements.endTime.value;
+  if (!start) { showToast(isPointMode ? '请选择记录时间' : '请选择开始时间'); return; }
+  if (!isPointMode && !end) { showToast('请选择结束时间'); return; }
+  const startGlobal = dateTimeToGlobalMinute(startDate, start);
+  const endGlobal = isPointMode ? startGlobal : dateTimeToGlobalMinute(endDate, end);
+  if (!isPointMode && endGlobal <= startGlobal) { showToast('结束时间需要晚于开始时间'); return; }
 
-  const entries = entriesForActiveDate();
-  const existing = editingId ? entries.find((entry) => entry.id === editingId) : null;
-  const meta = TYPE_META[type];
+  const existingRecord = editingId ? findEntryRecordById(editingId) : null;
   const base = {
-    id: existing ? existing.id : uid(),
+    id: existingRecord ? existingRecord.entry.id : uid(),
     type,
+    startDate,
+    endDate,
     start,
     end,
-    title: elements.entryTitle.value.trim() || meta.label,
+    title: getAutomaticTitle(type),
     note: elements.entryNote.value.trim()
   };
 
@@ -443,19 +631,29 @@ function saveEntry(event) {
   } else if (type === 'weight') {
     Object.assign(base, { weight: numberValue('weightInput'), bodyFat: numberValue('bodyFatInput') });
   } else if (type === 'exercise') {
-    Object.assign(base, { detail: elements.exerciseDetail.value.trim(), burnedCalories: numberValue('exerciseCalories') });
+    Object.assign(base, {
+      detail: elements.exerciseDetail.value.trim(),
+      burnedCalories: numberValue('exerciseCalories')
+    });
+  } else if (type === 'flight') {
+    Object.assign(base, {
+      flightNumber: elements.flightNumber.value.trim(),
+      flightRoute: elements.flightRoute.value.trim()
+    });
   } else if (type === 'diary') {
     Object.assign(base, { content: elements.diaryContent.value.trim() });
   }
 
-  if (existing) {
-    const index = entries.findIndex((entry) => entry.id === existing.id);
-    entries[index] = base;
+  if (existingRecord) {
+    Object.keys(state.entriesByDate).forEach((dateKey) => {
+      state.entriesByDate[dateKey] = state.entriesByDate[dateKey].filter((entry) => entry.id !== existingRecord.entry.id);
+    });
     showToast('记录已更新');
   } else {
-    entries.push(base);
     showToast('记录已添加');
   }
+  ensureEntriesForDate(startDate).push(base);
+  activeDate = startDate;
   saveState();
   closeEntryModal();
   render();
@@ -464,54 +662,158 @@ function saveEntry(event) {
 function deleteEntry() {
   if (!editingId) return;
   if (!confirm('确定删除这条记录吗？')) return;
-  state.entriesByDate[activeDate] = entriesForActiveDate().filter((entry) => entry.id !== editingId);
+  Object.keys(state.entriesByDate).forEach((dateKey) => {
+    state.entriesByDate[dateKey] = state.entriesByDate[dateKey].filter((entry) => entry.id !== editingId);
+  });
   saveState();
   closeEntryModal();
   render();
   showToast('记录已删除');
 }
 
-function trackMinuteFromPointer(event) {
+function rawMinuteFromPointer(event) {
   const rect = elements.track.getBoundingClientRect();
-  return roundToSlot(clamp((event.clientY - rect.top) / MINUTE_HEIGHT, 0, DAY_MINUTES - SLOT_MINUTES));
+  return (event.clientY - rect.top) / MINUTE_HEIGHT;
 }
 
-function showSelection(startMinute, endMinute) {
+function showSelection(startMinute, endMinute, label = '') {
   const start = Math.min(startMinute, endMinute);
-  const end = Math.max(startMinute + SLOT_MINUTES, endMinute);
+  const end = Math.max(start + SLOT_MINUTES, endMinute);
   elements.selection.hidden = false;
   elements.selection.style.top = `${start * MINUTE_HEIGHT}px`;
   elements.selection.style.height = `${Math.max(SLOT_MINUTES, end - start) * MINUTE_HEIGHT}px`;
+  elements.selectionLabel.textContent = label;
+}
+
+function updateSelectionVisual() {
+  if (!selectionState) return;
+  const startGlobal = Math.min(selectionState.startGlobal, selectionState.currentGlobal);
+  let endGlobal = Math.max(selectionState.startGlobal, selectionState.currentGlobal);
+  if (endGlobal === startGlobal) endGlobal = startGlobal + SLOT_MINUTES;
+  const dayStart = dateKeyToIndex(activeDate) * DAY_MINUTES;
+  const segmentStart = clamp(startGlobal - dayStart, 0, DAY_MINUTES);
+  const segmentEnd = clamp(endGlobal - dayStart, 0, DAY_MINUTES);
+  if (segmentEnd <= segmentStart) {
+    elements.selection.hidden = true;
+    return;
+  }
+  const startDateTime = globalMinuteToDateTime(startGlobal);
+  const endDateTime = globalMinuteToDateTime(endGlobal);
+  const sameDay = startDateTime.date === endDateTime.date;
+  const label = sameDay
+    ? `${minutesToTime(startDateTime.minute)}-${minutesToTime(endDateTime.minute)}`
+    : `${formatShortDate(startDateTime.date)} ${minutesToTime(startDateTime.minute)} → ${formatShortDate(endDateTime.date)} ${minutesToTime(endDateTime.minute)}`;
+  showSelection(segmentStart, segmentEnd, label);
+}
+
+function updateSelectionFromPointer(clientY) {
+  if (!selectionState) return;
+  selectionState.lastClientY = clientY;
+  const rect = elements.track.getBoundingClientRect();
+  const rawMinute = (clientY - rect.top) / MINUTE_HEIGHT;
+  const resolved = resolveDateTimeFromRawMinute(activeDate, rawMinute);
+  if (resolved.date !== activeDate) {
+    const viewport = elements.timelineScroll.getBoundingClientRect();
+    const pointerViewportY = clamp(clientY - viewport.top, 0, viewport.height - 1);
+    activeDate = resolved.date;
+    render();
+    const maxScrollTop = elements.timelineScroll.scrollHeight - elements.timelineScroll.clientHeight;
+    elements.timelineScroll.scrollTop = clamp(resolved.minute * MINUTE_HEIGHT - pointerViewportY, 0, maxScrollTop);
+  }
+  selectionState.currentDate = resolved.date;
+  selectionState.currentMinute = resolved.minute;
+  selectionState.currentGlobal = dateTimeToGlobalMinute(resolved.date, resolved.minute);
+  updateSelectionVisual();
+}
+
+function startSelectionAutoScroll() {
+  stopSelectionAutoScroll();
+  const step = () => {
+    if (!selectionState) return;
+    const viewport = elements.timelineScroll.getBoundingClientRect();
+    const edge = 56;
+    const y = selectionState.lastClientY;
+    let delta = 0;
+    if (y < viewport.top + edge) {
+      delta = -Math.max(4, Math.min(20, (viewport.top + edge - y) / 3));
+    } else if (y > viewport.bottom - edge) {
+      delta = Math.max(4, Math.min(20, (y - (viewport.bottom - edge)) / 3));
+    }
+    if (delta !== 0) {
+      const before = elements.timelineScroll.scrollTop;
+      const maxScrollTop = elements.timelineScroll.scrollHeight - elements.timelineScroll.clientHeight;
+      elements.timelineScroll.scrollTop = clamp(before + delta, 0, maxScrollTop);
+      if (elements.timelineScroll.scrollTop !== before) updateSelectionFromPointer(y);
+    }
+    selectionAutoScrollFrame = requestAnimationFrame(step);
+  };
+  selectionAutoScrollFrame = requestAnimationFrame(step);
+}
+
+function stopSelectionAutoScroll() {
+  if (selectionAutoScrollFrame !== null) {
+    cancelAnimationFrame(selectionAutoScrollFrame);
+    selectionAutoScrollFrame = null;
+  }
 }
 
 function startTrackSelection(event) {
   if (event.button !== 0 && event.pointerType === 'mouse') return;
   if (event.target.closest('.entry-block')) return;
-  const minute = trackMinuteFromPointer(event);
-  selectionState = { pointerId: event.pointerId, startMinute: minute, currentMinute: minute, startY: event.clientY };
+  const resolved = resolveDateTimeFromRawMinute(activeDate, rawMinuteFromPointer(event));
+  const minute = clamp(resolved.minute, 0, DAY_MINUTES - SLOT_MINUTES);
+  const globalMinute = dateTimeToGlobalMinute(resolved.date, minute);
+  selectionState = {
+    pointerId: event.pointerId,
+    startDate: resolved.date,
+    startMinute: minute,
+    startGlobal: globalMinute,
+    currentDate: resolved.date,
+    currentMinute: minute,
+    currentGlobal: globalMinute,
+    startY: event.clientY,
+    lastClientY: event.clientY
+  };
   elements.track.setPointerCapture(event.pointerId);
-  showSelection(minute, minute + SLOT_MINUTES);
+  updateSelectionVisual();
+  startSelectionAutoScroll();
 }
 
 function moveTrackSelection(event) {
   if (!selectionState || selectionState.pointerId !== event.pointerId) return;
-  selectionState.currentMinute = trackMinuteFromPointer(event);
-  showSelection(selectionState.startMinute, Math.max(selectionState.startMinute + SLOT_MINUTES, selectionState.currentMinute));
+  updateSelectionFromPointer(event.clientY);
 }
 
 function endTrackSelection(event) {
   if (!selectionState || selectionState.pointerId !== event.pointerId) return;
+  updateSelectionFromPointer(event.clientY);
   const snapshot = selectionState;
+  stopSelectionAutoScroll();
   selectionState = null;
   elements.selection.hidden = true;
-  const distance = Math.abs(event.clientY - snapshot.startY);
-  const startMinute = Math.min(snapshot.startMinute, snapshot.currentMinute);
-  const endMinute = Math.max(snapshot.startMinute, snapshot.currentMinute);
-  const isRange = distance >= 8 && endMinute > startMinute;
+  const isRange = Math.abs(snapshot.currentGlobal - snapshot.startGlobal) >= SLOT_MINUTES;
   if (isRange) {
-    openEntryModal(null, { type: 'food', start: minutesToTime(startMinute), end: minutesToTime(Math.min(DAY_MINUTES - 1, endMinute)) });
+    let rangeStart = Math.min(snapshot.startGlobal, snapshot.currentGlobal);
+    let rangeEnd = Math.max(snapshot.startGlobal, snapshot.currentGlobal);
+    if (rangeEnd <= rangeStart) rangeEnd = rangeStart + SLOT_MINUTES;
+    const startDateTime = globalMinuteToDateTime(rangeStart);
+    const endDateTime = globalMinuteToDateTime(rangeEnd);
+    openEntryModal(null, {
+      mode: 'range',
+      type: 'food',
+      startDate: startDateTime.date,
+      start: minutesToTime(startDateTime.minute),
+      endDate: endDateTime.date,
+      end: minutesToTime(endDateTime.minute)
+    });
   } else {
-    openEntryModal(null, { type: 'weight', start: minutesToTime(snapshot.startMinute), end: '' });
+    openEntryModal(null, {
+      mode: 'point',
+      type: 'weight',
+      startDate: snapshot.startDate,
+      start: minutesToTime(snapshot.startMinute),
+      end: ''
+    });
   }
 }
 
@@ -520,10 +822,15 @@ function startEntryDrag(event) {
   event.preventDefault();
   event.stopPropagation();
   const block = event.currentTarget;
-  const entry = entriesForActiveDate().find((item) => item.id === block.dataset.entryId);
-  if (!entry) return;
+  const record = findEntryRecordById(block.dataset.entryId);
+  if (!record) return;
+  if (record.normalized.startDate !== record.normalized.endDate) {
+    openEntryModal(record.normalized);
+    return;
+  }
+  const entry = record.entry;
   entryDragState = {
-    pointerId: event.pointerId, entry, block, startY: event.clientY,
+    pointerId: event.pointerId, entry, modalEntry: record.normalized, block, startY: event.clientY,
     originalStart: entry.start, originalEnd: entry.end, moved: false, deltaMinutes: 0
   };
   block.classList.add('is-dragging');
@@ -546,8 +853,10 @@ function endEntryDrag(event) {
   entryDragState = null;
   drag.block.classList.remove('is-dragging');
   drag.block.style.transform = '';
-  if (!drag.moved) { openEntryModal(drag.entry); return; }
+  if (!drag.moved) { openEntryModal(drag.modalEntry); return; }
   const start = clamp(timeToMinutes(drag.originalStart) + drag.deltaMinutes, 0, DAY_MINUTES - SLOT_MINUTES);
+  drag.entry.startDate = drag.entry.startDate || drag.modalEntry.startDate;
+  drag.entry.endDate = drag.entry.endDate || drag.modalEntry.endDate;
   drag.entry.start = minutesToTime(start);
   if (drag.originalEnd) {
     const end = clamp(timeToMinutes(drag.originalEnd) + drag.deltaMinutes, start + SLOT_MINUTES, DAY_MINUTES);
@@ -582,20 +891,58 @@ elements.datePicker.addEventListener('change', () => { if (elements.datePicker.v
 elements.addEntryButton.addEventListener('click', () => {
   const now = new Date();
   const current = roundToSlot(now.getHours() * 60 + now.getMinutes());
-  openEntryModal(null, { type: 'food', start: minutesToTime(current), end: minutesToTime(Math.min(DAY_MINUTES - 1, current + 30)) });
+  openEntryModal(null, { mode: 'range', type: 'food', start: minutesToTime(current), end: minutesToTime(Math.min(DAY_MINUTES - 1, current + 30)) });
 });
 elements.resetDemoButton.addEventListener('click', resetDemo);
 elements.entryType.addEventListener('change', syncTypeFields);
+elements.startTime.addEventListener('change', updateRangeDateNote);
+elements.endTime.addEventListener('change', updateRangeDateNote);
+elements.exerciseDetail.addEventListener('click', () => {
+  setExerciseMenuOpen(true);
+  showAllExerciseOptions();
+});
+elements.exerciseDetail.addEventListener('input', () => {
+  setExerciseMenuOpen(true);
+  filterExerciseOptions();
+});
+elements.exerciseDetail.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowDown') return;
+  event.preventDefault();
+  setExerciseMenuOpen(true);
+  showAllExerciseOptions();
+  const firstVisible = [...elements.exerciseOptions.querySelectorAll('.exercise-option')].find((option) => !option.hidden);
+  if (firstVisible) firstVisible.focus();
+});
+elements.exerciseOptions.addEventListener('click', (event) => {
+  const option = event.target.closest('.exercise-option');
+  if (!option) return;
+  chooseExerciseOption(option.dataset.value);
+});
 elements.entryForm.addEventListener('submit', saveEntry);
 elements.deleteEntryButton.addEventListener('click', deleteEntry);
 elements.closeModalButton.addEventListener('click', closeEntryModal);
 elements.cancelModalButton.addEventListener('click', closeEntryModal);
 elements.modalBackdrop.addEventListener('click', (event) => { if (event.target === elements.modalBackdrop) closeEntryModal(); });
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !elements.modalBackdrop.hidden) closeEntryModal(); });
+document.addEventListener('click', (event) => {
+  if (!elements.exerciseCombobox.contains(event.target)) setExerciseMenuOpen(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!elements.exerciseOptions.hidden) {
+    setExerciseMenuOpen(false);
+    elements.exerciseDetail.focus();
+    return;
+  }
+  if (!elements.modalBackdrop.hidden) closeEntryModal();
+});
 elements.track.addEventListener('pointerdown', startTrackSelection);
 elements.track.addEventListener('pointermove', moveTrackSelection);
 elements.track.addEventListener('pointerup', endTrackSelection);
-elements.track.addEventListener('pointercancel', () => { selectionState = null; elements.selection.hidden = true; });
+elements.track.addEventListener('pointercancel', () => {
+  stopSelectionAutoScroll();
+  selectionState = null;
+  elements.selection.hidden = true;
+});
 document.addEventListener('pointermove', moveEntryDrag);
 document.addEventListener('pointerup', endEntryDrag);
 document.addEventListener('pointercancel', () => {
@@ -608,3 +955,4 @@ document.addEventListener('pointercancel', () => {
 setInterval(renderNowLine, 60 * 1000);
 renderTimeAxis();
 render();
+
